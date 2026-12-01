@@ -1,9 +1,13 @@
+import { BrowserRouter } from 'react-router-dom'
+import { AuthProvider } from './auth/AuthProvider'
+import AppRoutes from './routes/AppRoutes'
+
 export default function App() {
   return (
-    <main className="boot">
-      <img src="/favicon.svg" alt="" width="56" height="56" />
-      <h1>ReVerde</h1>
-      <p>Resíduo que vira vida.</p>
-    </main>
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
