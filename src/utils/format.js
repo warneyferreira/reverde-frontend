@@ -66,3 +66,24 @@ export function formatPeriod(start, end) {
   if (!start || !end) return ''
   return `${formatDate(start)} a ${formatDate(end)}`
 }
+
+export function formatDeadline(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const target = new Date(date)
+  target.setHours(0, 0, 0, 0)
+  const dayDiff = Math.round((target - today) / 86400000)
+  const time = new Intl.DateTimeFormat('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+
+  if (dayDiff === 0) return `hoje, ${time}`
+  if (dayDiff === 1) return `amanhã, ${time}`
+  const day = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(date)
+  return `${day}, ${time}`
+}

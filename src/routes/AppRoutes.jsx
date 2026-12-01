@@ -8,6 +8,9 @@ import NotFound from '../pages/NotFound'
 import Perfil from '../pages/Perfil'
 import PlaceholderPage from '../pages/PlaceholderPage'
 import Register from '../pages/Register'
+import MinhasOfertas from '../pages/gerador/MinhasOfertas'
+import NovaOferta from '../pages/gerador/NovaOferta'
+import Ponto from '../pages/gerador/Ponto'
 
 export default function AppRoutes() {
   return (
@@ -38,7 +41,23 @@ export default function AppRoutes() {
             path="ofertas"
             element={
               <ProtectedRoute roles={[PERFIL.GERADOR]}>
-                <PlaceholderPage title="Minhas ofertas" />
+                <MinhasOfertas />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="ofertas/nova"
+            element={
+              <ProtectedRoute roles={[PERFIL.GERADOR]}>
+                <NovaOferta />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="ofertas/:id/editar"
+            element={
+              <ProtectedRoute roles={[PERFIL.GERADOR]}>
+                <NovaOferta />
               </ProtectedRoute>
             }
           />
@@ -54,7 +73,7 @@ export default function AppRoutes() {
             path="ponto"
             element={
               <ProtectedRoute roles={[PERFIL.GERADOR]}>
-                <PlaceholderPage title="Ponto de geração" />
+                <Ponto />
               </ProtectedRoute>
             }
           />
