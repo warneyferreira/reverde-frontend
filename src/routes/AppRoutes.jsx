@@ -2,11 +2,12 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { ProtectedRoute, PublicOnlyRoute } from '../auth/ProtectedRoute'
 import Layout from '../components/Layout'
 import { PERFIL } from '../utils/constants'
-import AuthStub from '../pages/AuthStub'
 import HomeRedirect from '../pages/HomeRedirect'
+import Login from '../pages/Login'
 import NotFound from '../pages/NotFound'
 import Perfil from '../pages/Perfil'
 import PlaceholderPage from '../pages/PlaceholderPage'
+import Register from '../pages/Register'
 
 export default function AppRoutes() {
   return (
@@ -15,7 +16,7 @@ export default function AppRoutes() {
         path="/login"
         element={
           <PublicOnlyRoute>
-            <AuthStub title="Entrar" />
+            <Login />
           </PublicOnlyRoute>
         }
       />
@@ -23,7 +24,7 @@ export default function AppRoutes() {
         path="/cadastro"
         element={
           <PublicOnlyRoute>
-            <AuthStub title="Criar conta" />
+            <Register />
           </PublicOnlyRoute>
         }
       />
