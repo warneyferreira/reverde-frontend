@@ -1,434 +1,367 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
 import { normalizeApiError } from '../../api/errors'
 import { ofertasApi, pontosApi } from '../../api/services'
-import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback'
-import FormField from '../../components/FormField'
 import Icon from '../../components/Icon'
-import PageHeader from '../../components/PageHeader'
-import { StaticPointMap } from '../../components/maps/PointMaps'
-import {
-  TIPO_PONTO_LABEL,
-  TIPO_RESIDUO,
-} from '../../utils/constants'
-import { toApiDateTime, toDateTimeLocal } from '../../utils/format'
+import ResidueIcon, { ResidueBadge } from '../../components/ResidueIcon'
+import Screen from '../../components/Screen'
+import { useToast } from '../../components/toast/context'
+import { EmptyState, ErrorNote, LoadingList, Spinner, Switch, TextField } from '../../components/ui'
+import { TIPO_RESIDUO, TIPO_RESIDUO_LABEL } from '../../utils/constants'
+import { formatWhen, toApiDateTime, toDateTimeLocal } from '../../utils/format'
+import { haptic } from '../../utils/haptics'
+import { goBackOr } from '../../utils/navigation'
+import { PESO_MAX_KG, deadlinePresets, parsePeso, validateOferta } from '../../utils/oferta'
 
-function defaultDeadline() {
-  const date = new Date()
-  date.setDate(date.getDate() + 1)
-  date.setHours(18, 0, 0, 0)
-  return toDateTimeLocal(date)
-}
+const QUICK_KG = [10, 20, 50, 100]
+const STEP_KG = 5
 
-function emptyForm() {
-  return {
-    tipo_residuo: '',
-    peso_estimado_kg: '',
-    descricao: '',
-    disponivel_ate: defaultDeadline(),
-    declaracao_separacao: false,
-  }
+const stepMotion = {
+  enter: (dir) => ({ x: dir > 0 ? '30%' : '-30%', opacity: 0 }),
+  center: { x: 0, opacity: 1 },
+  exit: (dir) => ({ x: dir > 0 ? '-30%' : '30%', opacity: 0 }),
 }
 
 export default function NovaOferta() {
   const { id } = useParams()
+  const editing = Boolean(id)
   const navigate = useNavigate()
-  const editMode = Boolean(id)
+  const toast = useToast()
 
-  const [form, setForm] = useState(emptyForm)
-  const [point, setPoint] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const [step, setStep] = useState('tipo')
+  const [dir, setDir] = useState(1)
+  const [presets] = useState(() => deadlinePresets())
+  const [form, setForm] = useState({
+    tipo_residuo: '',
+    peso_estimado_kg: '20',
+    disponivel_ate: toDateTimeLocal(presets[0].date),
+    descricao: '',
+    declaracao_separacao: false,
+  })
+  const [customDeadline, setCustomDeadline] = useState(false)
+  const [ponto, setPonto] = useState(undefined)
+  const [blocked, setBlocked] = useState('')
   const [loadError, setLoadError] = useState('')
-  const [notEditable, setNotEditable] = useState('')
-  const [fieldErrors, setFieldErrors] = useState({})
-  const [generalError, setGeneralError] = useState('')
+  const [errors, setErrors] = useState({})
+  const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
     let active = true
-
     async function load() {
-      setLoading(true)
-      setLoadError('')
       try {
-        if (editMode) {
-          const { data: offer } = await ofertasApi.get(id)
+        if (editing) {
+          const { data: oferta } = await ofertasApi.get(id)
           if (!active) return
-          setPoint(offer.ponto)
+          setPonto(oferta.ponto)
+          if (oferta.status !== 'ABERTA') {
+            setBlocked('Só dá para editar ofertas abertas. Esta já saiu do mapa.')
+            return
+          }
           setForm({
-            tipo_residuo: offer.tipo_residuo,
-            peso_estimado_kg: String(offer.peso_estimado_kg),
-            descricao: offer.descricao || '',
-            disponivel_ate: toDateTimeLocal(offer.disponivel_ate),
-            declaracao_separacao: Boolean(offer.declaracao_separacao),
+            tipo_residuo: oferta.tipo_residuo,
+            peso_estimado_kg: String(oferta.peso_estimado_kg),
+            disponivel_ate: toDateTimeLocal(oferta.disponivel_ate),
+            descricao: oferta.descricao || '',
+            declaracao_separacao: Boolean(oferta.declaracao_separacao),
           })
-          if (offer.status !== 'ABERTA') {
-            setNotEditable(
-              `Esta oferta está ${String(offer.status).toLowerCase()} e não pode mais ser editada.`,
-            )
-          }
-        } else {
-          const { data: points } = await pontosApi.list()
-          if (!active) return
-          setPoint(Array.isArray(points) ? points[0] || null : null)
-
-          try {
-            const { data: offers } = await ofertasApi.list({ minhas: true })
-            if (!active) return
-            const last = [...offers].sort((a, b) => b.id - a.id)[0]
-            if (last) {
-              setForm((current) => ({
-                ...current,
-                tipo_residuo: last.tipo_residuo || '',
-                peso_estimado_kg:
-                  last.peso_estimado_kg != null ? String(last.peso_estimado_kg) : '',
-                descricao: last.descricao || '',
-              }))
-            }
-          } catch {
-            // O pré-preenchimento é opcional; o formulário continua utilizável.
-          }
+          setCustomDeadline(true)
+          setStep('detalhes')
+          return
+        }
+        const [{ data: pontos }, { data: minhas }] = await Promise.all([
+          pontosApi.list(),
+          ofertasApi.list({ minhas: true }).catch(() => ({ data: [] })),
+        ])
+        if (!active) return
+        setPonto(pontos[0] || null)
+        // Pré-preenche com a última oferta: quem doa sempre a mesma coisa publica em um toque.
+        const ultima = [...minhas].sort((a, b) => b.id - a.id)[0]
+        if (ultima) {
+          setForm((current) => ({
+            ...current,
+            tipo_residuo: ultima.tipo_residuo,
+            peso_estimado_kg: String(ultima.peso_estimado_kg),
+            descricao: ultima.descricao || '',
+          }))
+          setStep('detalhes')
         }
       } catch (error) {
         if (active) setLoadError(normalizeApiError(error).message)
-      } finally {
-        if (active) setLoading(false)
       }
     }
-
     load()
     return () => {
       active = false
     }
-  }, [editMode, id])
+  }, [editing, id])
 
   function update(field, value) {
     setForm((current) => ({ ...current, [field]: value }))
-    setFieldErrors((current) => ({ ...current, [field]: undefined }))
-    setGeneralError('')
+    setErrors((current) => ({ ...current, [field]: undefined }))
+    setMessage('')
   }
 
-  const selectedType = TIPO_RESIDUO.find((tipo) => tipo.value === form.tipo_residuo)
+  function chooseTipo(tipo) {
+    haptic()
+    update('tipo_residuo', tipo)
+    setDir(1)
+    setStep('detalhes')
+  }
+
+  function changeTipo() {
+    setDir(-1)
+    setStep('tipo')
+  }
+
+  function nudgePeso(delta) {
+    const atual = parsePeso(form.peso_estimado_kg)
+    const base = Number.isFinite(atual) ? atual : 0
+    const next = Math.min(PESO_MAX_KG, Math.max(0, Math.round((base + delta) / STEP_KG) * STEP_KG))
+    haptic()
+    update('peso_estimado_kg', String(next))
+  }
 
   async function handleSubmit(event) {
-    event.preventDefault()
-    const errors = {}
-    const weight = Number(String(form.peso_estimado_kg).replace(',', '.'))
-    const deadline = form.disponivel_ate ? new Date(form.disponivel_ate) : null
-
-    if (!form.tipo_residuo) errors.tipo_residuo = 'Escolha o tipo de resíduo.'
-    if (!form.peso_estimado_kg || !Number.isFinite(weight) || weight <= 0) {
-      errors.peso_estimado_kg = 'Informe um peso maior que zero.'
-    } else if (weight > 2000) {
-      errors.peso_estimado_kg = 'O peso estimado deve ser de no máximo 2.000 kg.'
+    event?.preventDefault()
+    const found = validateOferta(form)
+    setErrors(found)
+    if (Object.keys(found).length) {
+      haptic('warning')
+      if (found.tipo_residuo) changeTipo()
+      return
     }
-    if (!deadline || Number.isNaN(deadline.getTime())) {
-      errors.disponivel_ate = 'Informe a data e o horário limite para retirada.'
-    } else if (deadline.getTime() <= Date.now()) {
-      errors.disponivel_ate = 'O prazo de retirada precisa estar no futuro.'
-    }
-    if (!form.declaracao_separacao) {
-      errors.declaracao_separacao =
-        'Confirme que o resíduo está separado de plástico e outros materiais não orgânicos.'
-    }
-
-    setFieldErrors(errors)
-    if (Object.keys(errors).length > 0) return
-
     setSubmitting(true)
-    setGeneralError('')
     const payload = {
       tipo_residuo: form.tipo_residuo,
-      peso_estimado_kg: weight,
+      peso_estimado_kg: parsePeso(form.peso_estimado_kg),
       descricao: form.descricao.trim(),
       disponivel_ate: toApiDateTime(form.disponivel_ate),
       declaracao_separacao: true,
     }
-
     try {
-      if (editMode) {
-        await ofertasApi.update(id, payload)
-      } else {
-        await ofertasApi.create(payload)
-      }
-      navigate('/ofertas', {
-        replace: true,
-        state: { flash: editMode ? 'Oferta atualizada com sucesso.' : 'Oferta publicada com sucesso.' },
-      })
+      if (editing) await ofertasApi.update(id, payload)
+      else await ofertasApi.create(payload)
+      toast(editing ? 'Oferta atualizada' : 'Oferta publicada no mapa')
+      goBackOr(navigate, '/ofertas')
     } catch (error) {
       const normalized = normalizeApiError(error)
-      setGeneralError(normalized.message)
-      setFieldErrors(normalized.fields)
-    } finally {
+      setErrors(normalized.fields)
+      setMessage(normalized.message)
       setSubmitting(false)
     }
   }
 
-  if (loading) {
+  const close = (
+    <button type="button" className="nav-text" onClick={() => goBackOr(navigate, '/ofertas')}>
+      Cancelar
+    </button>
+  )
+  const title = editing ? 'Editar oferta' : 'Nova oferta'
+  const loading = ponto === undefined && !loadError
+
+  if (loading || loadError || blocked || ponto === null) {
     return (
-      <div className="page">
-        <PageHeader eyebrow="Gerador" title={editMode ? 'Editar oferta' : 'Nova oferta'} />
-        <LoadingBlock label="Preparando o formulário" />
-      </div>
+      <Screen title={title} large={false} left={close} className="screen--modal">
+        {loading && <LoadingList count={3} height={96} label="Preparando o formulário" />}
+        <ErrorNote message={loadError} />
+        {blocked && <EmptyState icon="info" title="Oferta encerrada" text={blocked} />}
+        {ponto === null && (
+          <EmptyState
+            art={<Icon name="store" size={32} />}
+            title="Antes, marque sua banca"
+            text="A oferta precisa de um ponto de retirada para aparecer no mapa."
+            action={
+              <Link to="/ponto" replace className="btn btn--primary btn--lg">
+                Marcar no mapa
+              </Link>
+            }
+          />
+        )}
+      </Screen>
     )
   }
 
-  if (loadError) {
-    return (
-      <div className="page">
-        <PageHeader eyebrow="Gerador" title={editMode ? 'Editar oferta' : 'Nova oferta'} backTo="/ofertas" />
-        <ErrorBanner message={loadError}>
-          <Link className="link-button" to="/ofertas">
-            Voltar para minhas ofertas
-          </Link>
-        </ErrorBanner>
-      </div>
-    )
-  }
-
-  if (!point) {
-    return (
-      <div className="page">
-        <PageHeader eyebrow="Gerador" title="Nova oferta" backTo="/ofertas" />
-        <EmptyState
-          icon="pin"
-          title="Cadastre seu ponto primeiro"
-          description="Toda oferta precisa de um ponto de geração para o receptor saber onde retirar."
-          action={
-            <Link className="btn btn-primary" to="/ponto">
-              Cadastrar ponto de geração
-              <Icon name="arrow-right" size={17} />
-            </Link>
-          }
-        />
-      </div>
-    )
-  }
-
-  if (notEditable) {
-    return (
-      <div className="page">
-        <PageHeader eyebrow="Gerador" title="Editar oferta" backTo="/ofertas" />
-        <EmptyState
-          icon="info"
-          title="Oferta não editável"
-          description={notEditable}
-          action={
-            <Link className="btn btn-secondary" to="/ofertas">
-              Voltar para minhas ofertas
-            </Link>
-          }
-        />
-      </div>
-    )
-  }
+  const peso = parsePeso(form.peso_estimado_kg)
+  const selectedPreset = customDeadline
+    ? null
+    : presets.find((preset) => toDateTimeLocal(preset.date) === form.disponivel_ate)
 
   return (
-    <div className="page">
-      <PageHeader
-        eyebrow="Gerador"
-        title={editMode ? 'Editar oferta' : 'Nova oferta'}
-        description={
-          editMode
-            ? 'Ajuste os dados enquanto a oferta estiver aberta.'
-            : 'Tipo, peso e prazo em uma única tela. Sua última oferta já vem preenchida.'
-        }
-        backTo="/ofertas"
-        actions={!editMode && <span className="step-pill">1 de 1 · menos de 1 minuto</span>}
-      />
+    <Screen
+      title={title}
+      large={false}
+      left={close}
+      className="screen--modal"
+      footer={
+        step === 'detalhes' && (
+          <button type="submit" form="oferta-form" className="btn btn--primary btn--block btn--lg" disabled={submitting}>
+            {submitting ? <Spinner /> : editing ? 'Salvar alterações' : 'Publicar oferta'}
+          </button>
+        )
+      }
+    >
+      <AnimatePresence mode="wait" custom={dir} initial={false}>
+        {step === 'tipo' ? (
+          <motion.section
+            key="tipo"
+            custom={dir}
+            variants={stepMotion}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ type: 'spring', duration: 0.35, bounce: 0 }}
+          >
+            <h2 className="step-title">O que sobrou hoje?</h2>
+            {errors.tipo_residuo && <p className="field-error">{errors.tipo_residuo}</p>}
+            <div className="residue-grid">
+              {TIPO_RESIDUO.map((tipo) => (
+                <button
+                  key={tipo.value}
+                  type="button"
+                  className={form.tipo_residuo === tipo.value ? 'residue-tile is-selected' : 'residue-tile'}
+                  onClick={() => chooseTipo(tipo.value)}
+                >
+                  <ResidueIcon tipo={tipo.value} size={44} />
+                  <strong>{tipo.label}</strong>
+                  <span>{tipo.hint}</span>
+                </button>
+              ))}
+            </div>
+          </motion.section>
+        ) : (
+          <motion.form
+            key="detalhes"
+            id="oferta-form"
+            className="stack stack--lg"
+            custom={dir}
+            variants={stepMotion}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ type: 'spring', duration: 0.35, bounce: 0 }}
+            onSubmit={handleSubmit}
+            noValidate
+          >
+            <ErrorNote message={message} />
 
-      <div className="form-layout">
-        <form className="card form-card" onSubmit={handleSubmit} noValidate>
-          <div className="form-point-line">
-            <span className="form-point-icon">
-              <Icon name="pin" size={18} />
-            </span>
-            <span>
-              <strong>{point.nome}</strong>
-              <small>{point.endereco}</small>
-            </span>
-            <Link to="/ponto" className="link-button">
-              Ver ponto
-            </Link>
-          </div>
+            <button type="button" className="tipo-summary" onClick={changeTipo}>
+              <ResidueBadge tipo={form.tipo_residuo} size={44} />
+              <span>
+                <strong>{TIPO_RESIDUO_LABEL[form.tipo_residuo]}</strong>
+                <span>{ponto.nome}</span>
+              </span>
+              <span className="tipo-summary-action">Trocar</span>
+            </button>
 
-          <ErrorBanner message={generalError} />
-
-          <div className="form-grid">
-            <fieldset className={`residue-choice ${fieldErrors.tipo_residuo ? 'has-error' : ''}`.trim()}>
-              <legend>
-                Tipo de resíduo <span className="required-mark">*</span>
-              </legend>
-              <div className="choice-chips">
-                {TIPO_RESIDUO.map((tipo) => (
-                  <label
-                    key={tipo.value}
-                    className={`choice-chip ${form.tipo_residuo === tipo.value ? 'is-selected' : ''}`.trim()}
-                  >
-                    <input
-                      type="radio"
-                      name="tipo_residuo"
-                      value={tipo.value}
-                      checked={form.tipo_residuo === tipo.value}
-                      onChange={() => update('tipo_residuo', tipo.value)}
-                    />
-                    {tipo.label}
-                  </label>
-                ))}
-              </div>
-              {fieldErrors.tipo_residuo ? (
-                <p className="field-error" role="alert">
-                  {fieldErrors.tipo_residuo}
-                </p>
-              ) : (
-                selectedType && <p className="field-hint">{selectedType.hint}</p>
-              )}
-            </fieldset>
-
-            <div className="form-row cols-2">
-              <FormField
-                label="Peso estimado"
-                htmlFor="peso_estimado_kg"
-                error={fieldErrors.peso_estimado_kg}
-                hint="Entre 0,1 kg e 2.000 kg."
-                required
-              >
-                <div className="input-suffix">
+            <section className="group" aria-labelledby="peso-label">
+              <h3 id="peso-label" className="group-label">
+                Quanto, mais ou menos?
+              </h3>
+              <div className={errors.peso_estimado_kg ? 'stepper has-error' : 'stepper'}>
+                <button type="button" className="stepper-btn" onClick={() => nudgePeso(-STEP_KG)} aria-label="Diminuir 5 kg" disabled={!(peso > 0)}>
+                  <Icon name="minus" size={22} strokeWidth={2.4} />
+                </button>
+                <label className="stepper-value">
+                  <span className="sr-only">Peso estimado em kg</span>
                   <input
-                    id="peso_estimado_kg"
-                    type="number"
+                    type="text"
                     inputMode="decimal"
-                    min="0.1"
-                    max="2000"
-                    step="0.1"
-                    className="input"
                     value={form.peso_estimado_kg}
-                    onChange={(event) => update('peso_estimado_kg', event.target.value)}
-                    placeholder="40"
-                    aria-invalid={Boolean(fieldErrors.peso_estimado_kg) || undefined}
-                    aria-describedby={
-                      fieldErrors.peso_estimado_kg
-                        ? 'peso_estimado_kg-error'
-                        : 'peso_estimado_kg-hint'
-                    }
+                    onChange={(event) => update('peso_estimado_kg', event.target.value.replace(/[^\d.,]/g, ''))}
+                    aria-invalid={errors.peso_estimado_kg ? true : undefined}
+                    aria-describedby={errors.peso_estimado_kg ? 'peso-error' : undefined}
                   />
                   <span>kg</span>
-                </div>
-              </FormField>
+                </label>
+                <button type="button" className="stepper-btn" onClick={() => nudgePeso(STEP_KG)} aria-label="Aumentar 5 kg">
+                  <Icon name="plus" size={22} strokeWidth={2.4} />
+                </button>
+              </div>
+              {errors.peso_estimado_kg && (
+                <p className="field-error" id="peso-error">
+                  {errors.peso_estimado_kg}
+                </p>
+              )}
+              <div className="chips" role="group" aria-label="Pesos rápidos">
+                {QUICK_KG.map((kg) => (
+                  <button
+                    key={kg}
+                    type="button"
+                    className={peso === kg ? 'chip is-active' : 'chip'}
+                    aria-pressed={peso === kg}
+                    onClick={() => update('peso_estimado_kg', String(kg))}
+                  >
+                    {kg} kg
+                  </button>
+                ))}
+              </div>
+            </section>
 
-              <FormField
-                label="Disponível até"
-                htmlFor="disponivel_ate"
-                error={fieldErrors.disponivel_ate}
-                hint="Data e horário limite para a retirada."
-                required
-              >
-                <input
-                  id="disponivel_ate"
+            <section className="group" aria-labelledby="prazo-label">
+              <h3 id="prazo-label" className="group-label">
+                Pode buscar até
+              </h3>
+              <div className="chips" role="group" aria-labelledby="prazo-label">
+                {presets.map((preset) => (
+                  <button
+                    key={preset.key}
+                    type="button"
+                    className={selectedPreset?.key === preset.key ? 'chip is-active' : 'chip'}
+                    aria-pressed={selectedPreset?.key === preset.key}
+                    onClick={() => {
+                      setCustomDeadline(false)
+                      update('disponivel_ate', toDateTimeLocal(preset.date))
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={customDeadline ? 'chip is-active' : 'chip'}
+                  aria-pressed={customDeadline}
+                  onClick={() => setCustomDeadline(true)}
+                >
+                  <Icon name="calendar" size={16} />
+                  Outro
+                </button>
+              </div>
+              {customDeadline && (
+                <TextField
+                  label="Data e hora"
                   type="datetime-local"
-                  className="input"
                   value={form.disponivel_ate}
                   min={toDateTimeLocal(new Date())}
                   onChange={(event) => update('disponivel_ate', event.target.value)}
-                  aria-invalid={Boolean(fieldErrors.disponivel_ate) || undefined}
-                  aria-describedby={
-                    fieldErrors.disponivel_ate ? 'disponivel_ate-error' : 'disponivel_ate-hint'
-                  }
+                  hint={form.disponivel_ate ? formatWhen(form.disponivel_ate) : undefined}
                 />
-              </FormField>
-            </div>
-
-            <FormField
-              label="Descrição (opcional)"
-              htmlFor="descricao"
-              error={fieldErrors.descricao}
-              hint="Conte o estado do resíduo para ajudar o receptor."
-            >
-              <textarea
-                id="descricao"
-                className="textarea"
-                value={form.descricao}
-                onChange={(event) => update('descricao', event.target.value)}
-                placeholder="Ex.: Mamão e banana maduros, em caixas."
-                rows={3}
-                aria-invalid={Boolean(fieldErrors.descricao) || undefined}
-                aria-describedby={fieldErrors.descricao ? 'descricao-error' : 'descricao-hint'}
-              />
-            </FormField>
-
-            <div className={`declaration ${fieldErrors.declaracao_separacao ? 'has-error' : ''}`.trim()}>
-              <label className="checkbox-card">
-                <input
-                  type="checkbox"
-                  checked={form.declaracao_separacao}
-                  onChange={(event) => update('declaracao_separacao', event.target.checked)}
-                  aria-describedby={
-                    fieldErrors.declaracao_separacao ? 'declaracao-error' : undefined
-                  }
-                />
-                <span>
-                  Declaro que o resíduo está separado de plástico e outros materiais não
-                  orgânicos.
-                </span>
-              </label>
-              {fieldErrors.declaracao_separacao && (
-                <p className="field-error" id="declaracao-error" role="alert">
-                  {fieldErrors.declaracao_separacao}
-                </p>
               )}
-            </div>
+              {errors.disponivel_ate && <p className="field-error">{errors.disponivel_ate}</p>}
+            </section>
 
-            <div className="form-actions">
-              <Link className="btn btn-secondary" to="/ofertas">
-                Cancelar
-              </Link>
-              <button type="submit" className="btn btn-primary" disabled={submitting}>
-                {submitting
-                  ? editMode
-                    ? 'Salvando…'
-                    : 'Publicando…'
-                  : editMode
-                    ? 'Salvar alterações'
-                    : 'Publicar oferta'}
-                {!submitting && <Icon name="arrow-right" size={18} />}
-              </button>
-            </div>
-          </div>
-        </form>
+            <TextField
+              label="Observação (opcional)"
+              rows={2}
+              value={form.descricao}
+              onChange={(event) => update('descricao', event.target.value)}
+              placeholder="Ex.: mamão e banana maduros, em caixas"
+              error={errors.descricao}
+            />
 
-        <aside className="form-aside">
-          <div className="card point-aside">
-            <StaticPointMap point={point} height={190} />
-            <div className="point-aside-body">
-              <span className="badge badge-lime">{TIPO_PONTO_LABEL[point.tipo] || point.tipo}</span>
-              <h3>{point.nome}</h3>
-              <p>{point.endereco}</p>
-            </div>
-          </div>
-
-          <div className="card aside-card">
-            <span className="aside-icon">
-              <Icon name="clock" size={20} />
-            </span>
-            <h3>Publicação rápida</h3>
-            <p>
-              Tipo, peso e descrição vêm da sua última oferta. Só ajuste o que mudou e
-              confirme a separação do resíduo.
-            </p>
-          </div>
-
-          <div className="card aside-card">
-            <span className="aside-icon">
-              <Icon name="leaf" size={20} />
-            </span>
-            <h3>Oferta no mapa</h3>
-            <p>
-              Ao publicar, a oferta aparece para receptores de Teresina com status aberta
-              até o prazo informado.
-            </p>
-          </div>
-        </aside>
-      </div>
-    </div>
+            <Switch
+              label="O resíduo está separado de plástico e outros materiais"
+              checked={form.declaracao_separacao}
+              onChange={(value) => {
+                haptic()
+                update('declaracao_separacao', value)
+              }}
+              error={errors.declaracao_separacao}
+            />
+          </motion.form>
+        )}
+      </AnimatePresence>
+    </Screen>
   )
 }

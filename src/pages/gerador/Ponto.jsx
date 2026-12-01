@@ -1,308 +1,197 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { normalizeApiError } from '../../api/errors'
 import { pontosApi } from '../../api/services'
-import { ErrorBanner, LoadingBlock, SuccessBanner } from '../../components/Feedback'
-import FormField from '../../components/FormField'
 import Icon from '../../components/Icon'
-import PageHeader from '../../components/PageHeader'
-import { LocationPickerMap, StaticPointMap } from '../../components/maps/PointMaps'
-import { TIPO_PONTO, TIPO_PONTO_LABEL } from '../../utils/constants'
+import MiniMap from '../../components/maps/MiniMap'
+import PinPicker from '../../components/maps/PinPicker'
+import Screen from '../../components/Screen'
+import { useToast } from '../../components/toast/context'
+import { ErrorNote, LoadingList, Spinner, TextField } from '../../components/ui'
+import { TERESINA_CENTER, TIPO_PONTO, TIPO_PONTO_LABEL } from '../../utils/constants'
+import { haptic } from '../../utils/haptics'
+import { goBackOr } from '../../utils/navigation'
 
-const initialForm = { nome: '', tipo: '', endereco: '' }
+const TERESINA = { latitude: TERESINA_CENTER[0], longitude: TERESINA_CENTER[1], zoom: 14 }
+
+// Endereço aproximado a partir do pino (Nominatim/OSM). Falha em silêncio.
+async function reverseGeocode({ latitude, longitude }, signal) {
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=pt-BR&lat=${latitude}&lon=${longitude}`
+  const response = await fetch(url, { signal })
+  if (!response.ok) return ''
+  const data = await response.json()
+  const a = data.address || {}
+  return [[a.road, a.house_number].filter(Boolean).join(', '), a.suburb || a.neighbourhood].filter(Boolean).join(' – ')
+}
+
+function PontoExistente({ ponto }) {
+  return (
+    <>
+      <MiniMap latitude={ponto.latitude} longitude={ponto.longitude} className="mini-map--hero" />
+      <div className="card ponto-card">
+        <span className="pill pill--green">{TIPO_PONTO_LABEL[ponto.tipo] || ponto.tipo}</span>
+        <h2>{ponto.nome}</h2>
+        <p>{ponto.endereco}</p>
+      </div>
+      <p className="footnote">Precisa mudar o local? Fale com o administrador do ReVerde.</p>
+    </>
+  )
+}
 
 export default function Ponto() {
-  const [point, setPoint] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const navigate = useNavigate()
+  const toast = useToast()
+  const [ponto, setPonto] = useState(undefined)
   const [loadError, setLoadError] = useState('')
-  const [form, setForm] = useState(initialForm)
-  const [coords, setCoords] = useState(null)
-  const [fieldErrors, setFieldErrors] = useState({})
-  const [generalError, setGeneralError] = useState('')
-  const [geoError, setGeoError] = useState('')
+  const [coords, setCoords] = useState(TERESINA)
+  const [flyTo, setFlyTo] = useState(null)
   const [locating, setLocating] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [success, setSuccess] = useState('')
-
-  function loadPoint() {
-    setLoading(true)
-    setLoadError('')
-    pontosApi
-      .list()
-      .then(({ data }) => setPoint(Array.isArray(data) ? data[0] || null : null))
-      .catch((error) => setLoadError(normalizeApiError(error).message))
-      .finally(() => setLoading(false))
-  }
+  const [form, setForm] = useState({ nome: '', tipo: 'FEIRA', endereco: '' })
+  const enderecoEditado = useRef(false)
+  const [errors, setErrors] = useState({})
+  const [message, setMessage] = useState('')
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    loadPoint()
+    pontosApi
+      .list()
+      .then(({ data }) => setPonto(data[0] || null))
+      .catch((error) => setLoadError(normalizeApiError(error).message))
   }, [])
 
+  useEffect(() => {
+    if (ponto !== null || enderecoEditado.current || coords === TERESINA) return undefined
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      reverseGeocode(coords, controller.signal)
+        .then((endereco) => {
+          if (endereco && !enderecoEditado.current) setForm((current) => ({ ...current, endereco }))
+        })
+        .catch(() => {})
+    }, 900)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [coords, ponto])
+
   function update(field, value) {
+    if (field === 'endereco') enderecoEditado.current = true
     setForm((current) => ({ ...current, [field]: value }))
-    setFieldErrors((current) => ({ ...current, [field]: undefined }))
-    setGeneralError('')
+    setErrors((current) => ({ ...current, [field]: undefined }))
+    setMessage('')
   }
 
-  function updateCoords(value) {
-    setCoords(value)
-    setFieldErrors((current) => ({ ...current, localizacao: undefined }))
-    setGeoError('')
-  }
-
-  function locateMe() {
+  function locate() {
     if (!navigator.geolocation) {
-      setGeoError('Seu navegador não oferece localização. Marque o ponto no mapa.')
+      toast('Seu navegador não informa a localização.', { tone: 'error' })
       return
     }
     setLocating(true)
-    setGeoError('')
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        updateCoords({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        })
+      ({ coords: c }) => {
+        setFlyTo({ latitude: c.latitude, longitude: c.longitude })
         setLocating(false)
       },
       () => {
-        setGeoError('Não foi possível obter sua localização. Marque o ponto no mapa.')
         setLocating(false)
+        toast('Sem acesso à localização. Arraste o mapa até sua banca.', { tone: 'error' })
       },
       { enableHighAccuracy: true, timeout: 10000 },
     )
   }
 
-  async function handleSubmit(event) {
+  async function save(event) {
     event.preventDefault()
-    const errors = {}
+    const found = {}
+    if (!form.nome.trim()) found.nome = 'Dê um nome que o receptor reconheça.'
+    if (!form.endereco.trim()) found.endereco = 'Informe o endereço ou uma referência.'
+    setErrors(found)
+    if (Object.keys(found).length) return haptic('warning')
 
-    if (!form.nome.trim()) errors.nome = 'Informe um nome para o ponto.'
-    if (!form.tipo) errors.tipo = 'Escolha o tipo de ponto.'
-    if (!form.endereco.trim()) errors.endereco = 'Informe o endereço.'
-    if (!coords) errors.localizacao = 'Marque a localização no mapa.'
-
-    setFieldErrors(errors)
-    if (Object.keys(errors).length > 0) return
-
-    setSubmitting(true)
-    setGeneralError('')
+    setSaving(true)
     try {
-      const { data } = await pontosApi.create({
+      await pontosApi.create({
         nome: form.nome.trim(),
         tipo: form.tipo,
         endereco: form.endereco.trim(),
-        latitude: coords.latitude,
-        longitude: coords.longitude,
+        latitude: Number(coords.latitude.toFixed(6)),
+        longitude: Number(coords.longitude.toFixed(6)),
       })
-      setPoint(data)
-      setSuccess('Ponto de geração cadastrado. Agora você já pode publicar ofertas.')
-      setForm(initialForm)
-      setCoords(null)
+      toast('Ponto salvo')
+      goBackOr(navigate, '/ofertas')
     } catch (error) {
       const normalized = normalizeApiError(error)
-      setGeneralError(normalized.message)
-      const { latitude, longitude, ...rest } = normalized.fields
-      setFieldErrors({
-        ...rest,
-        localizacao: [latitude, longitude].filter(Boolean).join(' ') || undefined,
-      })
-    } finally {
-      setSubmitting(false)
+      setErrors(normalized.fields)
+      setMessage(normalized.message)
+      setSaving(false)
     }
   }
 
+  if (ponto === undefined || ponto) {
+    return (
+      <Screen title="Seu ponto" back="/ofertas">
+        {ponto ? <PontoExistente ponto={ponto} /> : loadError ? <ErrorNote message={loadError} /> : <LoadingList count={2} height={160} />}
+      </Screen>
+    )
+  }
+
   return (
-    <div className="page">
-      <PageHeader
-        eyebrow="Gerador"
-        title={point ? 'Seu ponto de geração' : 'Cadastre seu ponto'}
-        description={
-          point
-            ? 'É deste endereço que os receptores vão retirar o resíduo.'
-            : 'Marque no mapa o local onde as sobras ficam disponíveis para retirada.'
-        }
-        actions={
-          point && (
-            <Link className="btn btn-primary" to="/ofertas/nova">
-              <Icon name="plus" size={18} />
-              Nova oferta
-            </Link>
-          )
-        }
-      />
+    <Screen
+      title="Onde fica sua banca?"
+      back="/ofertas"
+      large={false}
+      className="screen--map-form"
+      footer={
+        <button type="submit" form="ponto-form" className="btn btn--primary btn--block btn--lg" disabled={saving}>
+          {saving ? <Spinner /> : 'Salvar ponto'}
+        </button>
+      }
+    >
+      <div className="picker-area">
+        <PinPicker initial={TERESINA} onChange={setCoords} flyTo={flyTo} />
+        <p className="picker-hint">Arraste o mapa até o pino ficar sobre a banca</p>
+        <button type="button" className="fab-locate" onClick={locate} disabled={locating} aria-label="Usar minha localização">
+          {locating ? <Spinner size={20} /> : <Icon name="locate" size={22} />}
+        </button>
+      </div>
 
-      {success && <SuccessBanner message={success} />}
-      {loadError && (
-        <ErrorBanner message={loadError}>
-          <button type="button" className="link-button" onClick={loadPoint}>
-            Tentar novamente
-          </button>
-        </ErrorBanner>
-      )}
-
-      {loading && <LoadingBlock label="Carregando seu ponto" />}
-
-      {!loading && point && (
-        <div className="point-view-grid">
-          <section className="card point-details">
-            <div className="card-head">
-              <div>
-                <span className="badge badge-lime">{TIPO_PONTO_LABEL[point.tipo] || point.tipo}</span>
-                <h2>{point.nome}</h2>
-              </div>
-              <span className="point-pin">
-                <Icon name="pin" size={20} />
-              </span>
-            </div>
-            <p className="point-address">{point.endereco}</p>
-            <div className="coord-line">
-              <Icon name="target" size={16} />
-              {Number(point.latitude).toFixed(5)}, {Number(point.longitude).toFixed(5)}
-            </div>
-            <div className="divider" />
-            <p className="muted-copy">
-              No MVP cada gerador tem um ponto. Para alterar a localização, fale com o
-              administrador da plataforma.
-            </p>
-            <Link className="btn btn-secondary" to="/ofertas/nova">
-              Publicar oferta deste ponto
-              <Icon name="arrow-right" size={17} />
-            </Link>
-          </section>
-          <section className="card point-map-card">
-            <StaticPointMap point={point} height={300} />
-          </section>
-        </div>
-      )}
-
-      {!loading && !point && (
-        <div className="form-layout">
-          <form className="card form-card" onSubmit={handleSubmit} noValidate>
-            <div className="card-head">
-              <div>
-                <h2>Onde o resíduo é gerado?</h2>
-                <p>Esses dados aparecem para o receptor na oferta.</p>
-              </div>
-            </div>
-
-            <ErrorBanner message={generalError} />
-
-            <div className="form-grid">
-              <FormField
-                label="Nome do ponto"
-                htmlFor="ponto-nome"
-                error={fieldErrors.nome}
-                hint="Ex.: Feira do bairro – Box 12"
-                required
+      <form id="ponto-form" className="stack sheet-like" onSubmit={save} noValidate>
+        <ErrorNote message={message} />
+        <TextField
+          label="Nome do ponto"
+          value={form.nome}
+          onChange={(event) => update('nome', event.target.value)}
+          placeholder="Ex.: Feira do Dirceu, box 12"
+          error={errors.nome}
+        />
+        <div className="field">
+          <span className="field-label" id="tipo-ponto">
+            Tipo
+          </span>
+          <div className="chips" role="radiogroup" aria-labelledby="tipo-ponto">
+            {TIPO_PONTO.map((tipo) => (
+              <button
+                key={tipo.value}
+                type="button"
+                role="radio"
+                aria-checked={form.tipo === tipo.value}
+                className={form.tipo === tipo.value ? 'chip is-active' : 'chip'}
+                onClick={() => update('tipo', tipo.value)}
               >
-                <input
-                  id="ponto-nome"
-                  className="input"
-                  value={form.nome}
-                  onChange={(event) => update('nome', event.target.value)}
-                  placeholder="Feira, mercado ou box"
-                  autoComplete="organization"
-                  aria-invalid={Boolean(fieldErrors.nome) || undefined}
-                  aria-describedby={fieldErrors.nome ? 'ponto-nome-error' : 'ponto-nome-hint'}
-                />
-              </FormField>
-
-              <div className="form-row cols-2">
-                <FormField label="Tipo de ponto" htmlFor="ponto-tipo" error={fieldErrors.tipo} required>
-                  <select
-                    id="ponto-tipo"
-                    className="select"
-                    value={form.tipo}
-                    onChange={(event) => update('tipo', event.target.value)}
-                    aria-invalid={Boolean(fieldErrors.tipo) || undefined}
-                    aria-describedby={fieldErrors.tipo ? 'ponto-tipo-error' : undefined}
-                  >
-                    <option value="">Selecione</option>
-                    {TIPO_PONTO.map((tipo) => (
-                      <option key={tipo.value} value={tipo.value}>
-                        {tipo.label}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-
-                <FormField label="Endereço" htmlFor="ponto-endereco" error={fieldErrors.endereco} required>
-                  <input
-                    id="ponto-endereco"
-                    className="input"
-                    value={form.endereco}
-                    onChange={(event) => update('endereco', event.target.value)}
-                    placeholder="Rua, número e bairro"
-                    autoComplete="street-address"
-                    aria-invalid={Boolean(fieldErrors.endereco) || undefined}
-                    aria-describedby={fieldErrors.endereco ? 'ponto-endereco-error' : undefined}
-                  />
-                </FormField>
-              </div>
-
-              <div className="map-field">
-                <div className="map-field-head">
-                  <div className="field-label">
-                    Localização no mapa <span className="required-mark">*</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={locateMe}
-                    disabled={locating}
-                  >
-                    <Icon name="compass" size={16} />
-                    {locating ? 'Localizando…' : 'Usar minha localização'}
-                  </button>
-                </div>
-                <LocationPickerMap value={coords} onChange={updateCoords} />
-                {fieldErrors.localizacao && (
-                  <p className="field-error" role="alert">
-                    {fieldErrors.localizacao}
-                  </p>
-                )}
-                {geoError && <p className="field-hint">{geoError}</p>}
-                {coords && (
-                  <p className="field-hint">
-                    Coordenadas: {coords.latitude.toFixed(5)}, {coords.longitude.toFixed(5)}
-                  </p>
-                )}
-              </div>
-
-              <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
-                  {submitting ? 'Salvando…' : 'Salvar ponto de geração'}
-                  {!submitting && <Icon name="check" size={18} />}
-                </button>
-              </div>
-            </div>
-          </form>
-
-          <aside className="form-aside">
-            <div className="card aside-card">
-              <span className="aside-icon">
-                <Icon name="map" size={20} />
-              </span>
-              <h3>Por que marcar no mapa?</h3>
-              <p>
-                Receptores veem a distância até o ponto e usam a localização para filtrar as
-                ofertas mais próximas.
-              </p>
-            </div>
-            <div className="card aside-card">
-              <span className="aside-icon">
-                <Icon name="shield" size={20} />
-              </span>
-              <h3>Um ponto por gerador</h3>
-              <p>
-                O MVP trabalha com um local fixo de retirada. Seu telefone só é revelado ao
-                receptor quando uma coleta é aceita.
-              </p>
-            </div>
-          </aside>
+                {tipo.label}
+              </button>
+            ))}
+          </div>
         </div>
-      )}
-    </div>
+        <TextField
+          label="Endereço ou referência"
+          value={form.endereco}
+          onChange={(event) => update('endereco', event.target.value)}
+          placeholder="Rua, número e bairro"
+          error={errors.endereco}
+        />
+      </form>
+    </Screen>
   )
 }

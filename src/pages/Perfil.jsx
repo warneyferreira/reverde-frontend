@@ -1,121 +1,89 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { API_URL } from '../api/client'
 import { useAuth } from '../auth/context'
-import { initials } from '../utils/initials'
-import PageHeader from '../components/PageHeader'
 import Icon from '../components/Icon'
+import Screen from '../components/Screen'
+import Sheet from '../components/Sheet'
+import { Avatar } from '../components/ui'
 import { PERFIL, PERFIL_LABEL } from '../utils/constants'
 
-const ADMIN_URL = 'http://localhost:8000/admin/'
+const ADMIN_URL = API_URL.replace(/\/api\/?$/, '/admin/')
 
 export default function Perfil() {
   const { user, logout } = useAuth()
-  const navigate = useNavigate()
-
-  function handleLogout() {
-    logout()
-    navigate('/login', { replace: true })
-  }
-
-  const quickLinks =
-    user.perfil === PERFIL.GERADOR
-      ? [
-          { to: '/ofertas', icon: 'list', label: 'Minhas ofertas', hint: 'Publicar e gerenciar resíduos' },
-          { to: '/solicitacoes', icon: 'truck', label: 'Solicitações', hint: 'Aceitar e confirmar coletas' },
-          { to: '/ponto', icon: 'pin', label: 'Ponto de geração', hint: 'Endereço e localização no mapa' },
-        ]
-      : user.perfil === PERFIL.RECEPTOR
-        ? [
-            { to: '/mapa', icon: 'map', label: 'Ofertas próximas', hint: 'Encontrar resíduo perto de você' },
-            { to: '/coletas', icon: 'truck', label: 'Minhas coletas', hint: 'Acompanhar solicitações' },
-          ]
-        : [{ to: '/indicadores', icon: 'chart', label: 'Painel de indicadores', hint: 'Impacto das coletas' }]
+  const [confirmOut, setConfirmOut] = useState(false)
 
   return (
-    <div className="page">
-      <PageHeader eyebrow="Sua conta" title="Perfil" description="Dados de acesso e atalhos da sua conta." />
-
-      <section className="profile-hero">
-        <span className="avatar avatar-lg">{initials(user.nome)}</span>
-        <div className="profile-hero-copy">
-          <p className="eyebrow">Conta ReVerde</p>
-          <h2>{user.nome}</h2>
-          <div className="profile-badges">
-            <span className="badge badge-green">{PERFIL_LABEL[user.perfil]}</span>
-            <span className={`badge ${user.validado ? 'badge-blue' : 'badge-amber'}`}>
-              {user.validado ? 'Cadastro validado' : 'Validação em análise'}
-            </span>
-          </div>
-        </div>
+    <Screen title="Perfil" tabbed>
+      <section className="profile">
+        <Avatar name={user.nome} size={76} />
+        <h2>{user.nome}</h2>
+        <span className="pill pill--green">{PERFIL_LABEL[user.perfil]}</span>
       </section>
 
-      {!user.validado && user.perfil !== PERFIL.ADMIN && (
-        <div className="alert alert-info profile-note">
-          <Icon name="info" size={19} />
-          <div className="alert-copy">
-            <strong>Seu cadastro está em análise.</strong>
-            <span>Você já pode usar a plataforma normalmente enquanto o administrador valida os dados.</span>
-          </div>
+      <div className="list-group">
+        <div className="list-row">
+          <Icon name="message" />
+          <span className="list-row-main">
+            <span className="list-row-label">E-mail</span>
+            <span>{user.email}</span>
+          </span>
+        </div>
+        <div className="list-row">
+          <Icon name="phone" />
+          <span className="list-row-main">
+            <span className="list-row-label">Telefone</span>
+            <span>{user.telefone}</span>
+          </span>
+        </div>
+      </div>
+
+      {user.perfil === PERFIL.GERADOR && (
+        <div className="list-group">
+          <Link to="/ponto" className="list-row">
+            <Icon name="store" />
+            <span className="list-row-main">Ponto de retirada</span>
+            <Icon name="chevron-right" size={18} />
+          </Link>
         </div>
       )}
 
-      <div className="profile-grid">
-        <section className="card profile-details">
-          <h3>Dados de contato</h3>
-          <dl>
-            <div>
-              <dt>E-mail</dt>
-              <dd>{user.email}</dd>
-            </div>
-            <div>
-              <dt>Telefone</dt>
-              <dd>{user.telefone}</dd>
-            </div>
-            <div>
-              <dt>Perfil</dt>
-              <dd>{PERFIL_LABEL[user.perfil]}</dd>
-            </div>
-            <div>
-              <dt>Situação</dt>
-              <dd>{user.validado ? 'Validado' : 'Aguardando validação'}</dd>
-            </div>
-          </dl>
-        </section>
+      {user.perfil === PERFIL.ADMIN && (
+        <div className="list-group">
+          <a href={ADMIN_URL} target="_blank" rel="noreferrer" className="list-row">
+            <Icon name="shield" />
+            <span className="list-row-main">Validar e bloquear cadastros</span>
+            <Icon name="external" size={18} />
+          </a>
+        </div>
+      )}
 
-        <section className="card profile-shortcuts">
-          <h3>Atalhos</h3>
-          <div className="shortcut-list">
-            {quickLinks.map((item) => (
-              <Link key={item.to} to={item.to} className="shortcut">
-                <span className="shortcut-icon">
-                  <Icon name={item.icon} size={19} />
-                </span>
-                <span className="shortcut-copy">
-                  <strong>{item.label}</strong>
-                  <small>{item.hint}</small>
-                </span>
-                <Icon name="chevron-right" size={17} />
-              </Link>
-            ))}
-            {user.perfil === PERFIL.ADMIN && (
-              <a className="shortcut" href={ADMIN_URL} target="_blank" rel="noreferrer">
-                <span className="shortcut-icon">
-                  <Icon name="shield" size={19} />
-                </span>
-                <span className="shortcut-copy">
-                  <strong>Moderação no Django Admin</strong>
-                  <small>Validar, bloquear e desbloquear usuários</small>
-                </span>
-                <Icon name="chevron-right" size={17} />
-              </a>
-            )}
-          </div>
-        </section>
+      <div className="list-group">
+        <button type="button" className="list-row list-row--danger" onClick={() => setConfirmOut(true)}>
+          <Icon name="logout" />
+          <span className="list-row-main">Sair da conta</span>
+        </button>
       </div>
 
-      <button type="button" className="btn btn-secondary logout-button" onClick={handleLogout}>
-        <Icon name="logout" size={18} />
-        Sair da conta
-      </button>
-    </div>
+      <p className="footnote">ReVerde, Teresina. Resíduo orgânico de volta para a terra.</p>
+
+      <Sheet
+        open={confirmOut}
+        onClose={() => setConfirmOut(false)}
+        title="Sair da conta?"
+        description="Você vai precisar do e-mail e da senha para entrar de novo."
+        footer={
+          <div className="stack">
+            <button type="button" className="btn btn--danger btn--block btn--lg" onClick={logout}>
+              Sair
+            </button>
+            <button type="button" className="btn btn--plain btn--block" onClick={() => setConfirmOut(false)}>
+              Continuar conectado
+            </button>
+          </div>
+        }
+      />
+    </Screen>
   )
 }

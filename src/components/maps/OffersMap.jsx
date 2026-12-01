@@ -1,110 +1,83 @@
-import { useEffect } from 'react'
-import { Circle, CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, useMap } from 'react-leaflet'
-import { Link } from 'react-router-dom'
-import L from '../../utils/leafletIcon'
+import { useEffect, useMemo } from 'react'
+import L from 'leaflet'
+import { AttributionControl, Circle, CircleMarker, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet'
+import { RESIDUE_COLOR } from '../../utils/residue'
 import { TIPO_RESIDUO_LABEL } from '../../utils/constants'
-import { formatDeadline, formatNumber } from '../../utils/format'
-import Icon from '../Icon'
+import { formatNumber } from '../../utils/format'
+import { TILE_ATTRIBUTION, TILE_URL } from './tiles'
 
-const TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
-const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-
-function RecenterMap({ latitude, longitude }) {
-  const map = useMap()
-  useEffect(() => {
-    map.setView([latitude, longitude], map.getZoom(), { animate: true })
-  }, [latitude, longitude, map])
-  return null
-}
-
-function offerIcon(offer) {
+function kgIcon(offer, selected) {
+  const color = RESIDUE_COLOR[offer.tipo_residuo] || RESIDUE_COLOR.OUTROS
   return L.divIcon({
-    className: 'offer-marker-shell',
-    html: `<span class="offer-marker"><strong>${formatNumber(offer.peso_estimado_kg)}</strong><small>kg</small></span>`,
-    iconSize: [64, 38],
-    iconAnchor: [32, 36],
-    popupAnchor: [0, -34],
+    className: 'kg-marker-shell',
+    html: `<span class="kg-marker${selected ? ' is-selected' : ''}" style="--residue:${color}"><b>${formatNumber(
+      offer.peso_estimado_kg,
+    )}</b><i>kg</i></span>`,
+    iconSize: [64, 44],
+    iconAnchor: [32, 44],
   })
 }
 
-export default function OffersMap({ center, offers, userLocation, radiusKm, height = null }) {
-  const centerPosition = [center.latitude, center.longitude]
+// Move a câmera quando o centro ou a oferta escolhida mudam.
+// `bottomInset` compensa o painel que cobre a parte de baixo do mapa.
+function Camera({ center, selected, bottomInset }) {
+  const map = useMap()
+
+  useEffect(() => {
+    map.flyTo([center.latitude, center.longitude], Math.max(map.getZoom(), 13), { duration: 0.6 })
+  }, [center.latitude, center.longitude, map])
+
+  useEffect(() => {
+    if (!selected) return
+    const target = map.project([selected.ponto.latitude, selected.ponto.longitude], map.getZoom())
+    map.panTo(map.unproject(target.add([0, bottomInset / 2]), map.getZoom()), { duration: 0.45 })
+  }, [selected, bottomInset, map])
+
+  return null
+}
+
+export default function OffersMap({ center, offers, userLocation, radiusKm, selectedId, onSelect, bottomInset = 0 }) {
+  const selected = useMemo(() => offers.find((offer) => offer.id === selectedId) || null, [offers, selectedId])
 
   return (
-    <div className="map-frame offers-map" style={height ? { height } : undefined}>
-      <MapContainer
-        center={centerPosition}
-        zoom={12}
-        scrollWheelZoom
-        className="leaflet-map"
-        zoomControl
-      >
-        <TileLayer url={TILE_URL} attribution={ATTRIBUTION} />
-        <RecenterMap latitude={center.latitude} longitude={center.longitude} />
+    <MapContainer
+      center={[center.latitude, center.longitude]}
+      zoom={13}
+      zoomControl={false}
+      attributionControl={false}
+      className="leaflet-map"
+    >
+      <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} />
+      <AttributionControl position="topright" prefix={false} />
+      <Camera center={center} selected={selected} bottomInset={bottomInset} />
 
-        {radiusKm ? (
-          <Circle
-            center={centerPosition}
-            radius={Number(radiusKm) * 1000}
-            pathOptions={{
-              color: '#2a6243',
-              weight: 1.5,
-              fillColor: '#78936b',
-              fillOpacity: 0.07,
-              dashArray: '4 6',
-            }}
-          />
-        ) : null}
+      {radiusKm ? (
+        <Circle
+          center={[center.latitude, center.longitude]}
+          radius={Number(radiusKm) * 1000}
+          pathOptions={{ color: '#17784A', weight: 1.5, fillColor: '#17784A', fillOpacity: 0.06, dashArray: '5 7' }}
+        />
+      ) : null}
 
-        {userLocation && (
-          <CircleMarker
-            center={[userLocation.latitude, userLocation.longitude]}
-            radius={7}
-            pathOptions={{ color: '#fffdf7', weight: 3, fillColor: '#2a6243', fillOpacity: 1 }}
-          >
-            <Tooltip direction="top" offset={[0, -8]}>
-              Sua localização
-            </Tooltip>
-          </CircleMarker>
-        )}
+      {userLocation && (
+        <CircleMarker
+          center={[userLocation.latitude, userLocation.longitude]}
+          radius={8}
+          pathOptions={{ color: '#fff', weight: 3, fillColor: '#2D7FF9', fillOpacity: 1 }}
+        />
+      )}
 
-        {offers.map((offer) => (
-          <Marker
-            key={offer.id}
-            position={[offer.ponto.latitude, offer.ponto.longitude]}
-            icon={offerIcon(offer)}
-            keyboard
-            title={`${TIPO_RESIDUO_LABEL[offer.tipo_residuo] || offer.tipo_residuo} em ${offer.ponto.nome}`}
-          >
-            <Popup className="offer-popup" maxWidth={270} minWidth={230}>
-              <div className="map-popup">
-                <span className="map-popup-type">
-                  {TIPO_RESIDUO_LABEL[offer.tipo_residuo] || offer.tipo_residuo}
-                </span>
-                <h3>{formatNumber(offer.peso_estimado_kg)} kg disponíveis</h3>
-                <p>
-                  <Icon name="pin" size={14} />
-                  {offer.ponto.nome}
-                </p>
-                <p>
-                  <Icon name="clock" size={14} />
-                  Retirada até {formatDeadline(offer.disponivel_ate)}
-                </p>
-                {offer.distancia_km != null && (
-                  <p>
-                    <Icon name="target" size={14} />
-                    {formatNumber(offer.distancia_km)} km de você
-                  </p>
-                )}
-                <Link to={`/oferta/${offer.id}`} className="btn btn-primary btn-sm btn-block">
-                  Ver oferta
-                  <Icon name="arrow-right" size={15} />
-                </Link>
-              </div>
-            </Popup>
-          </Marker>
-        ))}
-      </MapContainer>
-    </div>
+      {offers.map((offer) => (
+        <Marker
+          key={offer.id}
+          position={[offer.ponto.latitude, offer.ponto.longitude]}
+          icon={kgIcon(offer, offer.id === selectedId)}
+          zIndexOffset={offer.id === selectedId ? 1000 : 0}
+          title={`${TIPO_RESIDUO_LABEL[offer.tipo_residuo] || 'Resíduo'}, ${formatNumber(offer.peso_estimado_kg)} kg em ${offer.ponto.nome}`}
+          keyboard
+          eventHandlers={{ click: () => onSelect(offer.id) }}
+        />
+      ))}
+    </MapContainer>
   )
 }

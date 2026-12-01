@@ -9,30 +9,6 @@ export function formatKg(value) {
   return `${formatNumber(value)} kg`
 }
 
-export function formatDateTime(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date)
-}
-
-export function formatDate(value) {
-  if (!value) return '—'
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00`) : new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(date)
-}
-
 export function formatWeekLabel(value) {
   if (!value) return ''
   const date = new Date(`${value}T12:00:00`)
@@ -62,28 +38,28 @@ export function toApiDateTime(localValue) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-export function formatPeriod(start, end) {
-  if (!start || !end) return ''
-  return `${formatDate(start)} a ${formatDate(end)}`
+const sameDay = (a, b) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+
+// "Hoje", "Amanhã" ou "qua., 03/12".
+export function formatDayLabel(value, now = new Date()) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const tomorrow = new Date(now)
+  tomorrow.setDate(now.getDate() + 1)
+  if (sameDay(date, now)) return 'Hoje'
+  if (sameDay(date, tomorrow)) return 'Amanhã'
+  return new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).format(date)
 }
 
-export function formatDeadline(value) {
-  if (!value) return '—'
+export function formatTime(value) {
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(date)
+}
 
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const target = new Date(date)
-  target.setHours(0, 0, 0, 0)
-  const dayDiff = Math.round((target - today) / 86400000)
-  const time = new Intl.DateTimeFormat('pt-BR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date)
-
-  if (dayDiff === 0) return `hoje, ${time}`
-  if (dayDiff === 1) return `amanhã, ${time}`
-  const day = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(date)
-  return `${day}, ${time}`
+// "Hoje, 15:30" — usado em todo lugar que mostra um horário combinado.
+export function formatWhen(value, now = new Date()) {
+  const day = formatDayLabel(value, now)
+  return day ? `${day}, ${formatTime(value)}` : '—'
 }

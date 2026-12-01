@@ -1,21 +1,35 @@
-export default function Logo({ compact = false, className = '' }) {
+export function LogoMark({ size = 40, animated = false }) {
   return (
-    <span className={`logo ${className}`.trim()}>
-      <svg className="logo-mark" viewBox="0 0 40 40" aria-hidden="true">
-        <rect width="40" height="40" rx="12" fill="#dbe9bb" />
-        <path
-          d="M29.8 9.5c-8.6.5-14.9 4.4-16.4 11.1-.9 4 1.8 7.4 5.8 7.1 8.3-.6 12.3-9.8 10.6-18.2Z"
-          fill="#1e4d33"
-        />
-        <path
-          d="M10.6 31.5c1.6-7.8 6.2-13.3 13.6-17.1"
-          fill="none"
-          stroke="#1e4d33"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-      </svg>
-      {!compact && <span className="logo-word">ReVerde</span>}
+    <svg
+      className={animated ? 'logo-mark is-animated' : 'logo-mark'}
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect width="48" height="48" rx="14" fill="var(--brand)" />
+      <path
+        className="logo-loop"
+        d="M14.5 30.5a11 11 0 1 0 3.2-14.7"
+        fill="none"
+        stroke="rgba(255,255,255,.38)"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
+      <path className="logo-arrow" d="m13.6 11.6 4.1 4.2-4.6 3.4" fill="none" stroke="rgba(255,255,255,.38)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <path className="logo-stem" d="M24 34V24.5" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+      <path className="logo-leaf-l" d="M24 25.5c0-4.6-3.2-7.4-8.2-7.4 0 4.8 3.2 7.4 8.2 7.4Z" fill="#fff" />
+      <path className="logo-leaf-r" d="M24 23.5c0-5.2 3.4-8.4 9.2-8.4 0 5.4-3.6 8.4-9.2 8.4Z" fill="var(--accent)" />
+    </svg>
+  )
+}
+
+export default function Logo({ size = 32 }) {
+  return (
+    <span className="logo">
+      <LogoMark size={size} />
+      <span className="logo-word">ReVerde</span>
     </span>
   )
 }

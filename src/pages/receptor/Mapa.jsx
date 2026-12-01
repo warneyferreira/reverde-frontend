@@ -1,212 +1,192 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { animate, motion, useDragControls, useMotionValue } from 'motion/react'
 import { normalizeApiError } from '../../api/errors'
 import { ofertasApi } from '../../api/services'
-import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback'
 import Icon from '../../components/Icon'
-import PageHeader from '../../components/PageHeader'
 import OffersMap from '../../components/maps/OffersMap'
-import {
-  RAIOS_KM,
-  TERESINA_CENTER,
-  TIPO_RESIDUO,
-  TIPO_RESIDUO_LABEL,
-} from '../../utils/constants'
-import { formatDeadline, formatNumber } from '../../utils/format'
+import OfferCard from '../../components/OfferCard'
+import ResidueIcon from '../../components/ResidueIcon'
+import Sheet from '../../components/Sheet'
+import { EmptyState, ErrorNote, LoadingList, Spinner } from '../../components/ui'
+import { RAIOS_KM, TIPO_RESIDUO } from '../../utils/constants'
+import { haptic } from '../../utils/haptics'
+import { usePosition } from '../../hooks/usePosition'
 
-const TERESINA = { latitude: TERESINA_CENTER[0], longitude: TERESINA_CENTER[1] }
+const PEEK = 196
+const SPRING = { type: 'spring', duration: 0.45, bounce: 0 }
+
+// Para onde o gesto "joga" o painel (projeção de momento, como no iOS).
+const project = (velocity, rate = 0.998) => ((velocity / 1000) * rate) / (1 - rate)
 
 export default function Mapa() {
-  const [offers, setOffers] = useState([])
+  const { center, user, locating, locate } = usePosition()
   const [tipo, setTipo] = useState('')
   const [raio, setRaio] = useState('')
-  const [center, setCenter] = useState(TERESINA)
-  const [userLocation, setUserLocation] = useState(null)
-  const [locating, setLocating] = useState(true)
-  const [locationMessage, setLocationMessage] = useState('')
+  const [radiusOpen, setRadiusOpen] = useState(false)
+  const [offers, setOffers] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [reloadKey, setReloadKey] = useState(0)
+  const [reload, setReload] = useState(0)
+  const [selectedId, setSelectedId] = useState(null)
+
+  const stageRef = useRef(null)
+  const listRef = useRef(null)
+  const [panelHeight, setPanelHeight] = useState(520)
+  const collapsedY = Math.max(panelHeight - PEEK, 0)
+  const y = useMotionValue(collapsedY)
+  const dragControls = useDragControls()
+  const [expanded, setExpanded] = useState(false)
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return undefined
+    const measure = () => setPanelHeight(Math.round(stage.clientHeight * 0.78))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(stage)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
-    if (!navigator.geolocation) {
-      setLocating(false)
-      setLocationMessage('Seu navegador não informa localização. Mapa centrado em Teresina.')
-      return
-    }
+    y.set(expanded ? 0 : collapsedY)
+    // Só reposiciona quando a altura muda; o gesto cuida do resto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collapsedY])
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const location = {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        }
-        setUserLocation(location)
-        setCenter(location)
-        setLocating(false)
-        setLocationMessage('Mapa centrado na sua localização.')
-      },
-      () => {
-        setLocating(false)
-        setLocationMessage('Sem acesso à sua localização. Mapa centrado em Teresina.')
-      },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 },
-    )
-  }, [])
+  const snap = useCallback(
+    (open, velocity = 0) => {
+      setExpanded(open)
+      animate(y, open ? 0 : collapsedY, { ...SPRING, velocity })
+    },
+    [collapsedY, y],
+  )
 
   useEffect(() => {
     let active = true
     const params = { lat: center.latitude, lng: center.longitude }
     if (tipo) params.tipo = tipo
     if (raio) params.raio_km = raio
-
     setLoading(true)
     setError('')
     ofertasApi
       .list(params)
-      .then(({ data }) => {
-        if (active) setOffers(Array.isArray(data) ? data : [])
-      })
-      .catch((requestError) => {
-        if (active) setError(normalizeApiError(requestError).message)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-
+      .then(({ data }) => active && setOffers(data))
+      .catch((requestError) => active && setError(normalizeApiError(requestError).message))
+      .finally(() => active && setLoading(false))
     return () => {
       active = false
     }
-  }, [tipo, raio, center.latitude, center.longitude, reloadKey])
+  }, [center.latitude, center.longitude, tipo, raio, reload])
 
-  function locateMe() {
-    if (!navigator.geolocation) {
-      setLocationMessage('Seu navegador não oferece localização.')
-      return
-    }
-    setLocating(true)
-    setLocationMessage('')
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const location = {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        }
-        setUserLocation(location)
-        setCenter(location)
-        setLocating(false)
-        setLocationMessage('Mapa centrado na sua localização.')
-      },
-      () => {
-        setLocating(false)
-        setLocationMessage('Não foi possível acessar sua localização. Tente novamente.')
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
-    )
+  function select(id) {
+    haptic()
+    setSelectedId(id)
+    snap(false)
+    listRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const hasFilters = Boolean(tipo || raio)
+  const sorted = selectedId
+    ? [...offers].sort((a, b) => (a.id === selectedId ? -1 : b.id === selectedId ? 1 : 0))
+    : offers
+
+  const headline = loading
+    ? 'Procurando ofertas'
+    : offers.length === 0
+      ? 'Nenhuma oferta agora'
+      : `${offers.length} ${offers.length === 1 ? 'oferta' : 'ofertas'} ${raio ? `até ${raio} km` : 'perto de você'}`
 
   return (
-    <div className="page">
-      <PageHeader
-        eyebrow="Receptor"
-        title="Ofertas próximas"
-        description="Resíduo orgânico disponível em Teresina. Filtre por tipo e distância e agende a retirada."
-      />
-
-      <div className="filter-bar" role="search" aria-label="Filtros de ofertas">
-        <div className="filter-types" role="group" aria-label="Filtrar por tipo de resíduo">
-          <button
-            type="button"
-            className={`filter-chip ${!tipo ? 'is-active' : ''}`.trim()}
-            onClick={() => setTipo('')}
-            aria-pressed={!tipo}
-          >
-            Todos
-          </button>
-          {TIPO_RESIDUO.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              className={`filter-chip ${tipo === item.value ? 'is-active' : ''}`.trim()}
-              onClick={() => setTipo(item.value)}
-              aria-pressed={tipo === item.value}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <div className="filter-controls">
-          <label className="filter-select">
-            <Icon name="target" size={16} />
-            <span className="sr-only">Distância máxima</span>
-            <select value={raio} onChange={(event) => setRaio(event.target.value)}>
-              <option value="">Qualquer distância</option>
-              {RAIOS_KM.map((km) => (
-                <option key={km} value={km}>
-                  Até {km} km
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={locateMe} disabled={locating}>
-            <Icon name="compass" size={16} />
-            {locating ? 'Localizando…' : 'Perto de mim'}
-          </button>
-        </div>
+    <div className="map-screen" ref={stageRef}>
+      <h1 className="sr-only">Ofertas no mapa</h1>
+      <div className="map-canvas">
+        <OffersMap
+          center={center}
+          offers={offers}
+          userLocation={user}
+          radiusKm={raio}
+          selectedId={selectedId}
+          onSelect={select}
+          bottomInset={PEEK}
+        />
       </div>
 
-      <div className="map-layout">
-        <div className="map-column">
-          <OffersMap
-            center={center}
-            offers={offers}
-            userLocation={userLocation}
-            radiusKm={raio}
-          />
-          <p className="map-location-note">
-            <Icon name={userLocation ? 'compass' : 'pin'} size={14} />
-            {locating
-              ? 'Buscando sua localização para calcular as distâncias…'
-              : locationMessage || 'Mapa centrado em Teresina.'}
-          </p>
+      <div className="map-filters" role="group" aria-label="Filtrar por tipo de resíduo">
+        <button
+          type="button"
+          className={!tipo ? 'map-chip is-active' : 'map-chip'}
+          aria-pressed={!tipo}
+          onClick={() => setTipo('')}
+        >
+          Todos
+        </button>
+        {TIPO_RESIDUO.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            className={tipo === item.value ? 'map-chip is-active' : 'map-chip'}
+            aria-pressed={tipo === item.value}
+            onClick={() => setTipo(tipo === item.value ? '' : item.value)}
+          >
+            <ResidueIcon tipo={item.value} size={18} />
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="map-tools" style={{ bottom: PEEK + 14 }}>
+        <button type="button" className="map-tool" onClick={() => setRadiusOpen(true)} aria-label="Distância máxima">
+          <Icon name="sliders" size={20} />
+          <span>{raio ? `${raio} km` : 'Raio'}</span>
+        </button>
+        <button type="button" className="map-tool map-tool--round" onClick={() => locate(true)} aria-label="Centralizar em mim">
+          {locating ? <Spinner size={18} /> : <Icon name="locate" size={22} />}
+        </button>
+      </div>
+
+      <motion.section
+        className="map-panel"
+        style={{ y, height: panelHeight }}
+        drag="y"
+        dragListener={false}
+        dragControls={dragControls}
+        dragConstraints={{ top: 0, bottom: collapsedY }}
+        dragElastic={0.06}
+        dragMomentum={false}
+        onDragEnd={(_, info) => {
+          const projected = y.get() + project(info.velocity.y)
+          snap(projected < collapsedY / 2, info.velocity.y)
+        }}
+        aria-label="Lista de ofertas"
+      >
+        <div className="map-panel-head" onPointerDown={(event) => dragControls.start(event)}>
+          <span className="map-panel-grabber" />
+          <div className="map-panel-title">
+            <h2>{headline}</h2>
+            <button type="button" className="nav-text" onClick={() => snap(!expanded)}>
+              {expanded ? 'Ver mapa' : 'Ver lista'}
+            </button>
+          </div>
         </div>
 
-        <div className="list-column">
-          <div className="map-results-head">
-            <h2>
-              {loading
-                ? 'Buscando ofertas'
-                : `${offers.length} ${offers.length === 1 ? 'oferta encontrada' : 'ofertas encontradas'}`}
-            </h2>
-            <span>{raio ? `Até ${raio} km` : 'Teresina e região'}</span>
-          </div>
-
-          {error && (
-            <ErrorBanner message={error}>
-              <button type="button" className="link-button" onClick={() => setReloadKey((key) => key + 1)}>
-                Tentar novamente
-              </button>
-            </ErrorBanner>
-          )}
-
+        <div className="map-panel-list" ref={listRef} style={{ overflowY: expanded ? 'auto' : 'hidden' }}>
           {loading ? (
-            <LoadingBlock label="Buscando ofertas próximas" />
+            <LoadingList count={2} height={84} label="Procurando ofertas" />
+          ) : error ? (
+            <ErrorNote message={error} onRetry={() => setReload((value) => value + 1)} />
           ) : offers.length === 0 ? (
             <EmptyState
               icon="map"
-              title="Nenhuma oferta com esses filtros"
-              description={
-                hasFilters
-                  ? 'Tente ampliar a distância ou escolher outro tipo de resíduo.'
-                  : 'Novas sobras são publicadas ao longo do dia. Volte em alguns minutos.'
+              title={tipo || raio ? 'Nada com esses filtros' : 'Volte daqui a pouco'}
+              text={
+                tipo || raio
+                  ? 'Tente outro tipo de resíduo ou aumente a distância.'
+                  : 'As feiras publicam sobras ao longo do dia.'
               }
               action={
-                hasFilters ? (
+                (tipo || raio) && (
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn--secondary"
                     onClick={() => {
                       setTipo('')
                       setRaio('')
@@ -214,50 +194,41 @@ export default function Mapa() {
                   >
                     Limpar filtros
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setReloadKey((key) => key + 1)}
-                  >
-                    Atualizar ofertas
-                  </button>
                 )
               }
             />
           ) : (
-            <div className="map-offers-list">
-              {offers.map((offer) => (
-                <Link className="map-offer-item" key={offer.id} to={`/oferta/${offer.id}`}>
-                  <span className="map-offer-icon">
-                    <Icon name="leaf" size={19} />
-                  </span>
-                  <div className="map-offer-copy">
-                    <div className="map-offer-title">
-                      <strong>{TIPO_RESIDUO_LABEL[offer.tipo_residuo] || offer.tipo_residuo}</strong>
-                      {offer.distancia_km != null && (
-                        <span className="distance-badge">
-                          {formatNumber(offer.distancia_km)} km
-                        </span>
-                      )}
-                    </div>
-                    <p className="map-offer-weight">{formatNumber(offer.peso_estimado_kg)} kg</p>
-                    <p>
-                      <Icon name="pin" size={13} />
-                      {offer.ponto.nome}
-                    </p>
-                    <p>
-                      <Icon name="clock" size={13} />
-                      Retirar até {formatDeadline(offer.disponivel_ate)}
-                    </p>
-                  </div>
-                  <Icon name="chevron-right" size={18} />
-                </Link>
+            <div className="stack">
+              {sorted.map((offer) => (
+                <OfferCard key={offer.id} offer={offer} to={`/oferta/${offer.id}`} showPonto selected={offer.id === selectedId} />
               ))}
             </div>
           )}
         </div>
-      </div>
+      </motion.section>
+
+      <Sheet open={radiusOpen} onClose={() => setRadiusOpen(false)} title="Até que distância?">
+        <div className="option-list" role="radiogroup" aria-label="Distância máxima">
+          {[{ value: '', label: 'Qualquer distância' }, ...RAIOS_KM.map((km) => ({ value: String(km), label: `Até ${km} km` }))].map(
+            (option) => (
+              <button
+                key={option.value || 'all'}
+                type="button"
+                role="radio"
+                aria-checked={raio === option.value}
+                className="option-row"
+                onClick={() => {
+                  setRaio(option.value)
+                  setRadiusOpen(false)
+                }}
+              >
+                {option.label}
+                {raio === option.value && <Icon name="check" size={20} strokeWidth={2.4} />}
+              </button>
+            ),
+          )}
+        </div>
+      </Sheet>
     </div>
   )
 }

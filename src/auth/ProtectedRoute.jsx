@@ -1,13 +1,13 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from './context'
 import { HOME_BY_PERFIL } from '../utils/constants'
-import { LoadingScreen } from '../components/Feedback'
+import Splash from '../components/Splash'
 
 export function ProtectedRoute({ roles, children }) {
   const { user, loading } = useAuth()
   const location = useLocation()
 
-  if (loading) return <LoadingScreen label="Preparando sua sessão" />
+  if (loading) return <Splash />
 
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />
@@ -22,7 +22,12 @@ export function ProtectedRoute({ roles, children }) {
 
 export function PublicOnlyRoute({ children }) {
   const { user, loading } = useAuth()
-  if (loading) return <LoadingScreen label="Preparando sua sessão" />
+  if (loading) return <Splash />
   if (user) return <Navigate to={HOME_BY_PERFIL[user.perfil] || '/'} replace />
   return children ?? <Outlet />
+}
+
+export function HomeRedirect() {
+  const { user } = useAuth()
+  return <Navigate to={HOME_BY_PERFIL[user?.perfil] || '/login'} replace />
 }

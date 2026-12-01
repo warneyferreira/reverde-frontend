@@ -3,6 +3,11 @@ services:
     build: .
     container_name: reverde-frontend
     env_file: .env
+    environment:
+      # O backend roda em outro compose; do contêiner, ele é alcançado pelo host.
+      API_PROXY_TARGET: http://host.docker.internal:8000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "5173:5173"
     volumes:

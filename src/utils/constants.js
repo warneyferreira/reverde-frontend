@@ -10,16 +10,10 @@ export const PERFIL_LABEL = {
   ADMIN: 'Administrador',
 }
 
-export const PERFIL_DESCRIPTION = {
-  GERADOR: 'Feirante, mercado ou CEASA que tem resíduo orgânico para doar.',
-  RECEPTOR: 'Produtor rural ou horta comunitária que aproveita o resíduo.',
-  ADMIN: 'Gestor que acompanha os indicadores da plataforma.',
-}
-
 export const HOME_BY_PERFIL = {
   GERADOR: '/ofertas',
   RECEPTOR: '/mapa',
-  ADMIN: '/indicadores',
+  ADMIN: '/impacto',
 }
 
 export const TIPO_PONTO = [
@@ -51,26 +45,11 @@ export const STATUS_OFERTA_LABEL = {
   CANCELADA: 'Cancelada',
 }
 
-export const STATUS_OFERTA_TONE = {
-  ABERTA: 'green',
-  RESERVADA: 'amber',
-  CONCLUIDA: 'blue',
-  EXPIRADA: 'grey',
-  CANCELADA: 'red',
-}
-
 export const STATUS_SOLICITACAO_LABEL = {
   PENDENTE: 'Pendente',
   ACEITA: 'Aceita',
   RECUSADA: 'Recusada',
   CANCELADA: 'Cancelada',
-}
-
-export const STATUS_SOLICITACAO_TONE = {
-  PENDENTE: 'amber',
-  ACEITA: 'green',
-  RECUSADA: 'red',
-  CANCELADA: 'grey',
 }
 
 export const RAIOS_KM = [5, 10, 20, 50]

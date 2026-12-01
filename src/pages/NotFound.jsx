@@ -1,16 +1,20 @@
 import { Link } from 'react-router-dom'
-import Logo from '../components/Logo'
+import ResidueIcon from '../components/ResidueIcon'
+import { EmptyState } from '../components/ui'
 
 export default function NotFound() {
   return (
-    <div className="not-found">
-      <Logo />
-      <p className="eyebrow">Erro 404</p>
-      <h1>Esta página não existe</h1>
-      <p>O endereço pode ter mudado ou o link está incorreto.</p>
-      <Link className="btn btn-primary" to="/">
-        Voltar ao início
-      </Link>
+    <div className="center-screen">
+      <EmptyState
+        art={<ResidueIcon tipo="CASCAS_FOLHAS" size={56} />}
+        title="Essa página não existe"
+        text="O endereço pode estar incompleto ou a página saiu do ar."
+        action={
+          <Link to="/" replace className="btn btn--primary btn--lg">
+            Ir para o início
+          </Link>
+        }
+      />
     </div>
   )
 }

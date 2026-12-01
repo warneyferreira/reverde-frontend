@@ -4,7 +4,9 @@ export const ACCESS_TOKEN_KEY = 'reverde.access'
 export const REFRESH_TOKEN_KEY = 'reverde.refresh'
 export const LOGOUT_EVENT = 'reverde:logout'
 
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
+// Por padrão a API é servida na mesma origem (proxy do Vite em dev): funciona igual no
+// computador e no celular pela rede, sem CORS nem IP fixo no código.
+export const API_URL = import.meta.env.VITE_API_URL || '/api'
 
 export const api = axios.create({
   baseURL: API_URL,
