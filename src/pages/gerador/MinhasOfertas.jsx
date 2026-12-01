@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { normalizeApiError } from '../../api/errors'
 import { ofertasApi, pontosApi } from '../../api/services'
 import ConfirmDialog from '../../components/ConfirmDialog'
@@ -12,6 +12,7 @@ import { formatDeadline, formatNumber } from '../../utils/format'
 
 export default function MinhasOfertas() {
   const location = useLocation()
+  const navigate = useNavigate()
   const [offers, setOffers] = useState([])
   const [point, setPoint] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -39,6 +40,12 @@ export default function MinhasOfertas() {
   useEffect(() => {
     loadOffers()
   }, [])
+
+  useEffect(() => {
+    if (location.state?.flash) {
+      navigate(location.pathname, { replace: true, state: null })
+    }
+  }, [location.state, location.pathname, navigate])
 
   async function handleCancel() {
     if (!cancelTarget) return
@@ -107,11 +114,11 @@ export default function MinhasOfertas() {
         <div className="inline-stats">
           <div>
             <strong>{openCount}</strong>
-            <span>abertas</span>
+            <span>{openCount === 1 ? 'aberta' : 'abertas'}</span>
           </div>
           <div>
             <strong>{reservedCount}</strong>
-            <span>reservadas</span>
+            <span>{reservedCount === 1 ? 'reservada' : 'reservadas'}</span>
           </div>
           <div>
             <strong>{offers.length}</strong>

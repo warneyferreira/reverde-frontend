@@ -11,6 +11,9 @@ import Register from '../pages/Register'
 import MinhasOfertas from '../pages/gerador/MinhasOfertas'
 import NovaOferta from '../pages/gerador/NovaOferta'
 import Ponto from '../pages/gerador/Ponto'
+import Mapa from '../pages/receptor/Mapa'
+import MinhasColetas from '../pages/receptor/MinhasColetas'
+import OfertaDetalhe from '../pages/receptor/OfertaDetalhe'
 
 export default function AppRoutes() {
   return (
@@ -81,7 +84,15 @@ export default function AppRoutes() {
             path="mapa"
             element={
               <ProtectedRoute roles={[PERFIL.RECEPTOR]}>
-                <PlaceholderPage title="Ofertas próximas" />
+                <Mapa />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="oferta/:id"
+            element={
+              <ProtectedRoute roles={[PERFIL.RECEPTOR]}>
+                <OfertaDetalhe />
               </ProtectedRoute>
             }
           />
@@ -89,7 +100,7 @@ export default function AppRoutes() {
             path="coletas"
             element={
               <ProtectedRoute roles={[PERFIL.RECEPTOR]}>
-                <PlaceholderPage title="Minhas coletas" />
+                <MinhasColetas />
               </ProtectedRoute>
             }
           />
